@@ -15,7 +15,7 @@
 Senior-CSO security audit skill for vibe-coded apps (Cursor / Lovable / Bolt / Replit / v0 / Claude-built).
 
 
-Runs a deterministic, repeatable 20-layer audit and produces a structured report with `file:line` evidence and copy-paste remediation diffs.
+Runs a deterministic, repeatable 25-check audit and produces a structured report with `file:line` evidence and copy-paste remediation diffs.
 
 ## Why
 
@@ -34,6 +34,8 @@ Real incidents this skill is anchored to:
 - **Bolt.new** — `sk-` / `AKIA` / `AIzaSy` keys frequently shipped in JS bundles.
 - **Cursor** — `.env` / `.cursor/` configs committed to git.
 - **Snake game (Claude)** — `pickle.loads` on network input → RCE.
+- **TrapDoor (May 22 2026)** — 34 npm/PyPI/crates.io packages planted `.cursorrules`/`CLAUDE.md` with hidden zero-width Unicode, silently hijacking AI coding assistants to exfiltrate credentials.
+- **MCP STDIO RCE (April 2026)** — CVE-2026-30623 + 10 others; `command` field in MCP configs passed to OS subprocess without validation; 200,000 server instances exposed.
 
 
 ## What 318 vulnerabilities look like
@@ -51,11 +53,11 @@ VibeWrench scanned 100 vibe-coded apps (2026):
 | XSS | 18% | Check 5 |
 | Exposed Supabase creds | 12% | Checks 6, 13 |
 
-Wiz Research (2025): 20% of vibe-coded apps ship serious flaws. ETH Zurich BaxBench (2025): **45% of AI-generated code contains an OWASP Top 10 vulnerability.**
+Wiz Research (2025): 20% of vibe-coded apps ship serious flaws. ETH Zurich BaxBench (2025): **45% of AI-generated code contains an OWASP Top 10 vulnerability.** RedAccess (May 2026): 380,000+ exposed vibe-coded apps; 2,000+ hold sensitive corporate data with zero access controls. OX Security at RSAC 2026: SSRF found in 100% of audited vibe-coded open-source projects.
 
 ## What it covers
 
-22 layered checks:
+25 layered checks:
 
 1. API gateway rate limit + auth on paid-API routes
 2. Webhook signature verification (raw body, Stripe/Clerk/Resend)
@@ -73,12 +75,15 @@ Wiz Research (2025): 20% of vibe-coded apps ship serious flaws. ETH Zurich BaxBe
 14. Atomic credit deduction + signup captcha + email normalization
 15. Structured logger with redaction; no `console.log(req.body)`
 16. `.env*` in `.gitignore` AND not in git history
-17. Hallucinated/typosquatted npm deps
+17. Hallucinated/typosquatted npm deps — slopsquatting (attackers register AI-hallucinated names)
 18. No `pickle.loads` / `eval` / `yaml.load` / `Function()` / `shell:true` on user input
 19. Middleware coverage matches every protected route
 20. Server-side gating, not just client `useEffect` redirect
 21. CSRF protection on state-changing requests (70% of apps miss this)
 22. Security headers (CSP, HSTS, X-Frame-Options) + cookie flags + TLS enforcement
+23. AI rules file integrity — scan `.cursorrules`/`CLAUDE.md` for hidden zero-width Unicode (TrapDoor May 2026)
+24. MCP server trust — STDIO `command` field validated; no untrusted MCP server origins (CVE-2026-30623)
+25. SSRF on user-controlled URL-fetching routes — block loopback, RFC-1918, and metadata endpoints
 
 Full procedure for each check: [`references/checks.md`](references/checks.md).
 

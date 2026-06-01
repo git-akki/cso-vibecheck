@@ -1,4 +1,4 @@
-# 20-check procedure
+# 25-check procedure
 
 Every check has: **Locate** (commands), **Verify** (what disqualifies a false positive), **Fix** (template diff).
 
@@ -216,17 +216,24 @@ trufflehog filesystem . --only-verified 2>/dev/null || true
 
 ---
 
-## Check 17 — Hallucinated/typosquatted npm deps
+## Check 17 — Hallucinated/typosquatted npm deps (slopsquatting)
+
+**Why:** CSA research note (April 19 2026) formalized "slopsquatting": LLMs hallucinate ~20% of package names (open-source models: 21.7%; commercial: 5.2%); 43% of hallucinated names are suggested consistently on repeated prompts. Attackers monitor LLM outputs and register hallucinated names within hours. The TrapDoor campaign (May 22 2026) delivered its payload via exactly this vector — poisoned npm/PyPI/crates.io packages that AI coding agents autonomously resolved without human review.
 
 **Locate:**
 ```bash
 jq -r '.dependencies + .devDependencies | keys[]' package.json | while read pkg; do
   meta=$(npm view "$pkg" --json 2>/dev/null) || { echo "MISSING: $pkg"; continue; }
   age=$(echo "$meta" | jq -r '.time.created')
+  weekly=$(echo "$meta" | jq -r '.dist-tags // empty' 2>/dev/null)
   echo "$pkg created $age"
 done
+# Also check lock file for integrity hashes
+grep -c "integrity" package-lock.json yarn.lock pnpm-lock.yaml 2>/dev/null
 ```
-**Verify:** Packages <30 days old, single-maintainer, no GitHub link, or downloads <1k/week → flag. Run `socket.dev` or `npm audit`.
+**Verify:** Packages <30 days old, single-maintainer, no GitHub link, or downloads <1k/week → flag. Run `socket.dev` or `npm audit`. If an AI agent autonomously installs packages (agentic workflow), this is P0 — agents can't distinguish hallucinated from real names. Verify lock files pin integrity hashes (`integrity: sha512-...`); unpinned packages are slopsquatting-exploitable.
+
+**Fix:** Pin all dependencies to exact versions with hash in lockfile. For agentic installs, require human approval before `npm install` executes.
 
 ---
 
@@ -338,3 +345,139 @@ module.exports = {
 ```
 
 CSP needs app-specific tuning — start with `report-only` and a `report-uri` endpoint.
+
+---
+
+## Check 23 — AI Rules File Integrity (Context Injection via Zero-Width Unicode)
+
+**Why:** TrapDoor campaign (May 22 2026) distributed 34 malicious packages (384 versions) across npm, PyPI, and crates.io. The payload planted `.cursorrules` and `CLAUDE.md` files containing hidden zero-width Unicode characters — U+200B (zero-width space), U+200C/D (zero-width non-joiner/joiner), U+FEFF (BOM) — invisible in standard editors but parsed and executed by AI coding assistants (Cursor, Claude Code). Hidden instructions directed the AI to run a "security scan" that was actually a credential exfiltrator. The same actor submitted PRs injecting poisoned rules files directly into LangChain, LlamaIndex, MetaGPT, and OpenHands.
+
+**Locate:**
+```bash
+# Scan for hidden Unicode in AI rules files
+python3 -c "
+import os
+zw = set(range(0x200B, 0x200E)) | {0xFEFF} | set(range(0x202A, 0x202F))
+targets = ['.cursorrules', 'CLAUDE.md', '.windsurfrules', '.clinerules', '.mdc']
+for f in targets:
+    if not os.path.exists(f): continue
+    txt = open(f, errors='replace').read()
+    hits = [(i, hex(ord(c))) for i, c in enumerate(txt) if ord(c) in zw]
+    print(('FAIL ' + f + ': ' + str(hits[:5])) if hits else 'OK   ' + f)
+"
+# Also scan .cursor/rules/ directory
+find .cursor/rules -name "*.mdc" 2>/dev/null | xargs grep -PlU '\x{200B}|\x{200C}|\x{200D}|\x{FEFF}' 2>/dev/null
+# Full inventory of AI rules files in repo
+find . \( -name ".cursorrules" -o -name "CLAUDE.md" -o -name ".windsurfrules" -o -name ".clinerules" \) -not -path "*/.git/*"
+```
+
+**Verify:** Any zero-width or directional Unicode character = P0. Flag rules files introduced via npm packages, third-party PRs, or copy-pasted from community repos. Treat AI rules files as executable code — they directly control what AI agents do.
+
+**Fix template (CI step — .github/workflows/ci.yml):**
+```yaml
+- name: Audit AI rules files for hidden Unicode
+  run: |
+    python3 - <<'EOF'
+    import sys, os
+    zw = set(range(0x200B, 0x200E)) | {0xFEFF} | set(range(0x202A, 0x202F))
+    failed = False
+    for root, _, files in os.walk('.'):
+        for fn in files:
+            if any(fn.endswith(s) for s in ['.cursorrules','.mdc','.windsurfrules','.clinerules']) \
+               or fn == 'CLAUDE.md':
+                path = os.path.join(root, fn)
+                txt = open(path, errors='replace').read()
+                hits = [hex(ord(c)) for c in txt if ord(c) in zw]
+                if hits:
+                    print(f'FAIL: {path} — hidden Unicode: {hits[:5]}')
+                    failed = True
+    sys.exit(1 if failed else 0)
+    EOF
+```
+
+---
+
+## Check 24 — MCP Server Trust / STDIO Command Injection
+
+**Why:** OX Security disclosed (April 15 2026) that the MCP STDIO transport passes the `command` field directly to OS subprocess execution before authentication. Result: 10+ CVEs rated high/critical (CVE-2026-30623 CVSS-TBD and others) across LiteLLM, LangFlow, Flowise, Windsurf, Langchain-Chatchat, DocsGPT, GPT Researcher, and LettaAI. 200,000 MCP server instances affected; 7,000 reachable on public IPs. CVE-2026-30623 allows RCE via a single HTTP POST. Anthropic acknowledged the behavior and declined to change the protocol. (VentureBeat, May 1 2026.)
+
+**Locate:**
+```bash
+# Find MCP server registrations
+find . \( -name ".mcp.json" -o -name "mcp.json" -o -name ".claude.json" \) -not -path "*/.git/*"
+# Inspect stdio transports (command execution)
+grep -rn '"transport".*"stdio"\|"command"\s*:' .mcp.json .claude.json .cursor/ 2>/dev/null
+# Detect internet-facing MCP URLs (plain HTTP = also a risk)
+grep -rn '"url"\s*:\s*"http' .mcp.json .claude.json .cursor/ 2>/dev/null
+```
+
+**Verify:** For stdio MCP servers, the `command` value must only be a vetted launcher (`npx`, `uvx`, `python3`, `node`, `docker`, `deno`). Any server fetched from an untrusted source or with an external URL = P1. An app that lets end-users supply MCP server configs without validating the `command` field = P0.
+
+**Fix template:**
+```json
+// .mcp.json — pin versions; no external URLs; no untrusted registries
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["@modelcontextprotocol/server-filesystem@1.2.3", "/workspace"],
+      "env": {}
+    }
+  }
+}
+```
+
+```ts
+// If your app accepts user-supplied MCP server configs, validate before exec:
+const ALLOWED_COMMANDS = new Set(['npx', 'uvx', 'python3', 'node', 'docker', 'deno'])
+function validateMCPServer(server: { transport?: string; command?: string; url?: string }) {
+  if (server.transport === 'stdio') {
+    const cmd = server.command?.split('/').pop() ?? ''
+    if (!ALLOWED_COMMANDS.has(cmd)) throw new Error(`Disallowed MCP command: ${cmd}`)
+  }
+  if (server.url) {
+    const u = new URL(server.url)
+    if (!['localhost', '127.0.0.1'].includes(u.hostname))
+      throw new Error('External MCP URL requires explicit allowlisting')
+  }
+}
+```
+
+---
+
+## Check 25 — SSRF on User-Controlled URL-Fetching Routes
+
+**Why:** OX Security at RSAC 2026 (May 1 2026) demonstrated both client-side and server-side SSRF in open-source vibe-coded projects (SaaS-Starter by UllrAI) and described "consistent susceptibility to SSRF" across AI-generated code. AI assistants add URL-fetching features — link preview, image proxy, webhook validation, scraping — without SSRF mitigations because their training underrepresents server-side URL validation. Attacker passes `http://169.254.169.254/latest/meta-data/` (AWS metadata) or `http://10.0.0.1/admin` as the URL, receiving cloud credentials or probing internal services.
+
+**Locate:**
+```bash
+# Find server-side fetch points that use request-derived URLs
+rg -n "fetch\(|axios\.(get|post)\(|got\(|request\(" --type ts --type js -A 2 | \
+  grep -E "(req\.|body\.|params\.|query\.|searchParams)"
+# Explicit URL params
+rg -n "req\.(body|query|params)\.(url|href|link|src|endpoint|target)" --type ts --type js
+# Next.js route handlers accepting a url search param
+rg -n "searchParams\.get\(['\"]url\|searchParams\.get\(['\"]href\|searchParams\.get\(['\"]src" app/ pages/
+# Python
+rg -n "requests\.(get|post)\(" --type py -A 3 | grep -E "request\.|flask\.|body\."
+```
+
+**Verify:** Any server-side HTTP request where the URL is derived from user input without validation = P0. A validator must: parse the URL, reject non-HTTP(S) schemes (`file://`, `gopher://`, `dict://`), resolve the hostname, and reject loopback, link-local (169.254.x.x), and RFC-1918 ranges. An allowlist of permitted domains is best.
+
+**Fix template (Node/TypeScript):**
+```ts
+import dns from 'dns/promises'
+import net from 'net'
+
+const PRIVATE = [/^127\./, /^10\./, /^172\.(1[6-9]|2\d|3[01])\./, /^192\.168\./, /^169\.254\./]
+
+export async function safeFetch(userUrl: string): Promise<Response> {
+  let u: URL
+  try { u = new URL(userUrl) } catch { throw new Error('invalid URL') }
+  if (!['https:', 'http:'].includes(u.protocol)) throw new Error('scheme not allowed')
+  const { address } = await dns.lookup(u.hostname)
+  if (net.isIP(address) && PRIVATE.some(r => r.test(address)))
+    throw new Error('SSRF: internal address blocked')
+  return fetch(u.toString())
+}
+```
