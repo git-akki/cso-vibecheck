@@ -1,4 +1,4 @@
-# 20-check procedure
+# 23-check procedure
 
 Every check has: **Locate** (commands), **Verify** (what disqualifies a false positive), **Fix** (template diff).
 
@@ -338,3 +338,55 @@ module.exports = {
 ```
 
 CSP needs app-specific tuning — start with `report-only` and a `report-uri` endpoint.
+
+---
+
+## Check 23 — SSRF on user-supplied URL / host inputs
+
+**Why:** Tenzai (Dec 2025) found server-side request forgery in **100% of 15 vibe-coded apps** tested — every AI coding tool added "URL preview" or "link import" features without validating that the target isn't an internal service. CVE-2026-42271 (LiteLLM, CISA KEV June 9 2026) demonstrates active exploitation: a host-header bypass (CVE-2026-48710, Starlette) chains into SSRF → unauthenticated RCE with CVSS 10.0. Vibe-coded apps copy the same insecure URL-forwarding pattern.
+
+**Locate:**
+```bash
+# Server-side HTTP fetches that accept user-controlled URLs
+rg -n "fetch\(|axios\.get\(|got\(|undici\.fetch\|request\(" --type ts --type js -A 3
+# URL or host taken from request params
+rg -n "req\.(body|query|params)\.(url|href|link|src|redirect|target)" --type ts --type js
+# Host-header forwarding (CVE-2026-48710 pattern)
+rg -n "req\.headers\.host|req\.hostname" --type ts --type js
+# Python equivalents
+rg -n "requests\.get\(|httpx\.get\(|urllib\.request" --type py -A 3
+```
+
+**Verify:** Flag any code path where a user-supplied string is passed to a server-side HTTP client without an explicit allow-list. Even legitimate features (link previews, webhook test endpoints, feed importers) require the guard.
+
+The app is vulnerable if server-side requests can reach:
+- Cloud metadata: `169.254.169.254`, `fd00:ec2::`
+- Loopback: `127.0.0.1`, `::1`, `localhost`
+- RFC 1918: `10.x`, `172.16–31.x`, `192.168.x`
+- Non-HTTP schemes: `file://`, `dict://`, `gopher://`
+
+For the host-header vector: any route that reads `req.headers.host` or `req.hostname` and uses it in a downstream URL or redirect is vulnerable to the CVE-2026-48710/CVE-2026-42271 chain.
+
+**Fix template (Node.js / TypeScript):**
+```ts
+import { URL } from 'url'
+
+const BLOCKED_HOSTS = /^(localhost|127\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|169\.254\.|::1|fd|fc)/i
+const ALLOWED_SCHEMES = new Set(['https:', 'http:'])
+
+async function safeFetch(rawUrl: string): Promise<Response> {
+  let parsed: URL
+  try { parsed = new URL(rawUrl) } catch { throw new Error('invalid URL') }
+  if (!ALLOWED_SCHEMES.has(parsed.protocol)) throw new Error('scheme not allowed')
+  if (BLOCKED_HOSTS.test(parsed.hostname)) throw new Error('SSRF blocked: internal address')
+  return fetch(rawUrl, { redirect: 'manual' }) // prevent open-redirect chaining
+}
+```
+
+**Fix template — host-header hardening (Next.js):**
+```ts
+// next.config.js — never trust incoming Host; use env var
+const APP_URL = process.env.APP_BASE_URL // e.g. https://yourapp.com
+// Use APP_URL for absolute redirects, email links, etc.
+// Never use req.headers.host for security decisions
+```
