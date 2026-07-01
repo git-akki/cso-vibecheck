@@ -15,7 +15,7 @@
 Senior-CSO security audit skill for vibe-coded apps (Cursor / Lovable / Bolt / Replit / v0 / Claude-built).
 
 
-Runs a deterministic, repeatable 20-layer audit and produces a structured report with `file:line` evidence and copy-paste remediation diffs.
+Runs a deterministic, repeatable 23-layer audit and produces a structured report with `file:line` evidence and copy-paste remediation diffs.
 
 ## Why
 
@@ -55,7 +55,7 @@ Wiz Research (2025): 20% of vibe-coded apps ship serious flaws. ETH Zurich BaxBe
 
 ## What it covers
 
-22 layered checks:
+23 layered checks:
 
 1. API gateway rate limit + auth on paid-API routes
 2. Webhook signature verification (raw body, Stripe/Clerk/Resend)
@@ -79,6 +79,7 @@ Wiz Research (2025): 20% of vibe-coded apps ship serious flaws. ETH Zurich BaxBe
 20. Server-side gating, not just client `useEffect` redirect
 21. CSRF protection on state-changing requests (70% of apps miss this)
 22. Security headers (CSP, HSTS, X-Frame-Options) + cookie flags + TLS enforcement
+23. SSRF — user-supplied URLs validated before any server-side fetch (blocks cloud-metadata / internal IP access)
 
 Full procedure for each check: [`references/checks.md`](references/checks.md).
 

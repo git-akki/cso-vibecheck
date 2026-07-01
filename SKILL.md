@@ -1,6 +1,6 @@
 ---
 name: cso-vibecheck
-description: "Senior-CSO security audit for vibe-coded apps (Cursor / Lovable / Bolt / Replit / v0 / Claude-built). Use whenever the user asks to \"audit my app\", \"security check\", \"scan for vulnerabilities\", \"review my Lovable/Bolt/Cursor app\", \"is this safe to ship\", mentions Supabase RLS, leaked env files, exposed API keys, prompt injection, IDOR/BOLA, AI agent tool safety, or any production-readiness review of an AI-generated codebase. Also use proactively before shipping any AI-built MVP. Runs a 20-layer audit covering API gateway, input/output security, AI orchestrator, action guard, auth/RLS, abuse detection, logging, infra, supply chain, deserialization, BOLA, middleware wiring, client-only auth, env exposure, hardcoded creds, indirect prompt injection, overly permissive tools, and Cursor config leaks. Anchored to real incidents: Moltbook, Lovable CVE-2025-48757, OWASP LLM Top 10, OWASP Agentic Top 10 2026."
+description: "Senior-CSO security audit for vibe-coded apps (Cursor / Lovable / Bolt / Replit / v0 / Claude-built). Use whenever the user asks to \"audit my app\", \"security check\", \"scan for vulnerabilities\", \"review my Lovable/Bolt/Cursor app\", \"is this safe to ship\", mentions Supabase RLS, leaked env files, exposed API keys, prompt injection, IDOR/BOLA, AI agent tool safety, SSRF, or any production-readiness review of an AI-generated codebase. Also use proactively before shipping any AI-built MVP. Runs a 23-layer audit covering API gateway, input/output security, AI orchestrator, action guard, auth/RLS, abuse detection, logging, infra, supply chain, deserialization, BOLA, middleware wiring, client-only auth, env exposure, hardcoded creds, indirect prompt injection, overly permissive tools, SSRF on user-supplied URLs, and Cursor config leaks. Anchored to real incidents: Moltbook, Lovable CVE-2025-48757, LiteLLM CVE-2026-42271, OWASP LLM Top 10, OWASP Agentic Top 10 2026."
 ---
 
 # cso-vibecheck — Senior CSO audit for vibe-coded apps
@@ -22,12 +22,12 @@ Each layer has known failure modes. Audit layer by layer. Don't skip layers beca
 ## Workflow
 
 1. Discover the stack (read package.json, framework configs, env.example, next.config.*, vite.config.*, supabase/, prisma/, framework hints).
-2. Run the 22 checks in order. For each, follow the procedure in references/checks.md. Don't skip checks; if a check is N/A for the stack, mark it N/A with reason.
+2. Run the 23 checks in order. For each, follow the procedure in references/checks.md. Don't skip checks; if a check is N/A for the stack, mark it N/A with reason.
 3. Score each finding: P0 (production-breaking, exploitable now), P1 (exploitable with effort), P2 (defense-in-depth gap), N/A.
 4. Output the report in the exact template below.
 5. Generate diffs for every P0 and P1 finding — actual code the user can paste.
 
-## The 22 checks (summary)
+## The 23 checks (summary)
 
 | # | Layer | Check | Anchor incident |
 |---|---|---|---|
@@ -54,6 +54,7 @@ Each layer has known failure modes. Audit layer by layer. Don't skip layers beca
 
 | 21 | App Security | CSRF protection on state-changing requests | VibeWrench: 70% miss |
 | 22 | App Security | Security headers + cookies + TLS enforced | VibeWrench: 20% miss |
+| 23 | App Security | SSRF — user-supplied URLs validated before server-side fetch | LiteLLM CVE-2026-42271 (CISA KEV Jun 2026) |
 
 Detailed procedure for each check: see references/checks.md.
 
@@ -89,7 +90,7 @@ If the user says "quick scan" or "just the critical stuff", run only checks 6, 1
 
 ## Reference files
 
-- references/checks.md — full procedure for all 20 checks (commands, regex patterns, fix templates)
+- references/checks.md — full procedure for all 23 checks (commands, regex patterns, fix templates)
 - references/incidents.md — short writeups of Moltbook, Lovable, Bolt, Cursor incidents to cite
 - references/report-template.md — exact output report template
 - scripts/triage.sh — one-shot grep pass that flags obvious P0s before the full audit
